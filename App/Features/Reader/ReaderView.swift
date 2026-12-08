@@ -87,6 +87,10 @@ struct ReaderView: View {
     @State private var speechStartGeneration = 0
     @State private var speechTimerRemaining = 0
     @State private var speechChaptersRemaining = 0
+    @State private var isSpeechPanelExpanded = true
+    @State private var showsSpeechTimerDialog = false
+    @State private var showsHttpTTSManager = false
+    @State private var editingHttpTTSEngine: HttpTTS?
     @State private var isSavingBookmark = false
     @State private var bookmarksToRemove: [Bookmark]?
     @State private var expandsTitleStyle = false
@@ -131,6 +135,7 @@ struct ReaderView: View {
     @AppStorage("autoReadSpeed") private var autoReadSpeed = 10
     @AppStorage("ttsFollowSys") private var ttsFollowSystem = true
     @AppStorage("ttsSpeechRate") private var ttsSpeechRate = 5
+    @AppStorage("ttsSpeechPitch") private var ttsSpeechPitch: Double = 1.0
     @AppStorage("appTtsEngine") private var appTTSEngine = ""
     @AppStorage("edgeTtsVoice") private var edgeSpeechVoice = EdgeSpeechVoice.xiaoxiao
     @AppStorage("systemTtsVoice") private var systemTTSVoice = ""
@@ -275,6 +280,12 @@ struct ReaderView: View {
 
     private var textReaderBody: some View {
         readerStagedModals
+            .overlay(alignment: .bottom) {
+                if (speech.isSpeaking || speech.isPaused) && !showsReaderMenu && activeSheet == nil && !showsTableOfContents {
+                    speechControlPanel
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if let point = returnPoint, !showsReaderMenu {
                     HStack(spacing: 6) {
@@ -3571,6 +3582,7 @@ struct ReaderView: View {
         speech.configure(
             followsSystemRate: ttsFollowSystem,
             speechRate: ttsSpeechRate,
+            speechPitch: Float(ttsSpeechPitch),
             readByPage: readAloudByPage,
             streamsHTTPAudio: streamReadAloudAudio,
             voiceIdentifier: systemTTSVoice,
@@ -3673,6 +3685,348 @@ struct ReaderView: View {
         hasLoadedSpeechEngines = true
         if appTTSEngine != OfflineSpeechSynthesizer.engineTag, !supportsTTSEngine(appTTSEngine) {
             appTTSEngine = ""
+        }
+    }
+
+    // MARK: - 朗读控制面板（仿爱阅书香布局）
+
+    private var speechPanelBackground: Color {
+        if isEInkChrome { return ReaderChromePalette.cardBackground(isEInk: true) }
+        return isNightChrome ? Color(UIColor.secondarySystemBackground) : Color(UIColor.systemBackground)
+    }
+
+    private var speechPanelSecondaryBackground: Color {
+        if isEInkChrome { return Color.primary.opacity(0.06) }
+        return isNightChrome ? Color.white.opacity(0.08) : Color(UIColor.secondarySystemBackground)
+    }
+
+    private var speechPanelBorderColor: Color {
+        isNightChrome ? Color.white.opacity(0.18) : Color.black.opacity(0.15)
+    }
+
+    private var speechAccentBlue: Color {
+        Color(red: 0.25, green: 0.56, blue: 0.92)
+    }
+
+    private var speechControlPanel: some View {
+        VStack(spacing: 0) {
+            // 顶部悬浮控制栏（居中向上突出的圆形蓝底大按钮）
+            ZStack(alignment: .center) {
+                HStack {
+                    Button {
+                        stopSpeechIfNeeded()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("关闭朗读")
+
+                    Spacer()
+
+                    Button {
+                        speech.previousSegment()
+                    } label: {
+                        Text("上一段")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.trailing, 42)
+
+                    Spacer()
+
+                    Button {
+                        speech.nextSegment()
+                    } label: {
+                        Text("下一段")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, 42)
+
+                    Spacer()
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isSpeechPanelExpanded.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .rotationEffect(.degrees(90))
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(isSpeechPanelExpanded ? "收起朗读设置" : "展开朗读设置")
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 52)
+
+                Button {
+                    speech.togglePlaybackPause()
+                } label: {
+                    Image(systemName: speech.isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 58, height: 58)
+                        .background(speechAccentBlue, in: Circle())
+                        .shadow(color: speechAccentBlue.opacity(0.35), radius: 6, y: 2)
+                }
+                .offset(y: -16)
+                .accessibilityLabel(speech.isPaused ? "继续朗读" : "暂停朗读")
+            }
+
+            if isSpeechPanelExpanded {
+                VStack(alignment: .leading, spacing: 12) {
+                    // 1. 语音库快捷切换区
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("语音库 (自增语音库可长按进行更多操作)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 8) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    speechEngineChip(title: "本地", tag: "")
+                                    speechEngineChip(title: "Edge", tag: EdgeSpeechSynthesizer.engineTag)
+                                    if offlineInstallation.isReady {
+                                        speechEngineChip(title: "离线", tag: OfflineSpeechSynthesizer.engineTag)
+                                    }
+                                    ForEach(httpTTSEngines) { engine in
+                                        speechHttpEngineChip(engine: engine)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+
+                            Button {
+                                showsHttpTTSManager = true
+                            } label: {
+                                Text("添加")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(speechAccentBlue, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                        }
+                        .padding(8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(speechPanelBorderColor, lineWidth: 0.8)
+                        )
+                    }
+
+                    // 2. 语音设置双滑块区
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("语音设置")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+
+                        VStack(spacing: 10) {
+                            HStack(spacing: 10) {
+                                Text("语速")
+                                    .font(.system(size: 14))
+                                    .frame(width: 34, alignment: .leading)
+                                Slider(
+                                    value: Binding(
+                                        get: { Double(ttsSpeechRate) },
+                                        set: { newValue in
+                                            ttsSpeechRate = Int(newValue.rounded())
+                                            ttsFollowSystem = false
+                                            configureSpeech()
+                                        }
+                                    ),
+                                    in: 0...45,
+                                    step: 1
+                                )
+                                .tint(speechAccentBlue)
+                                Button("重置") {
+                                    ttsSpeechRate = 5
+                                    ttsFollowSystem = true
+                                    configureSpeech()
+                                }
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                            }
+
+                            HStack(spacing: 10) {
+                                Text("音调")
+                                    .font(.system(size: 14))
+                                    .frame(width: 34, alignment: .leading)
+                                Slider(
+                                    value: Binding(
+                                        get: { ttsSpeechPitch },
+                                        set: { newValue in
+                                            ttsSpeechPitch = newValue
+                                            configureSpeech()
+                                        }
+                                    ),
+                                    in: 0.5...2.0,
+                                    step: 0.05
+                                )
+                                .tint(speechAccentBlue)
+                                Button("重置") {
+                                    ttsSpeechPitch = 1.0
+                                    configureSpeech()
+                                }
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(speechPanelBorderColor, lineWidth: 0.8)
+                        )
+                    }
+
+                    // 3. 定时任务底部栏
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("定时任务")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showsSpeechTimerDialog = true
+                            } label: {
+                                Text(speechTimerButtonTitle)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(speechPanelBorderColor, lineWidth: 0.8)
+                                    )
+                            }
+
+                            Button {
+                                activeSheet = .settings
+                            } label: {
+                                Text("更多")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 72, minHeight: 38)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(speechPanelBorderColor, lineWidth: 0.8)
+                                    )
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .padding(.top, 4)
+        .background(
+            speechPanelBackground
+                .ignoresSafeArea(edges: .bottom)
+                .shadow(color: Color.black.opacity(isNightChrome ? 0.45 : 0.14), radius: 10, y: -3)
+        )
+        .confirmationDialog("定时停止朗读", isPresented: $showsSpeechTimerDialog, titleVisibility: .visible) {
+            Button("15 分钟后停止") { applySpeechMinutesTimer(15) }
+            Button("30 分钟后停止") { applySpeechMinutesTimer(30) }
+            Button("60 分钟后停止") { applySpeechMinutesTimer(60) }
+            Button("读完本章停止") {
+                ttsTimer = 0
+                speechTimerRemaining = 0
+                ttsChapterTimer = 1
+                speechChaptersRemaining = 1
+            }
+            Button("取消定时", role: .destructive) {
+                ttsTimer = 0
+                speechTimerRemaining = 0
+                speechTimerTask?.cancel()
+                speechTimerTask = nil
+                ttsChapterTimer = 0
+                speechChaptersRemaining = 0
+            }
+            Button("关闭", role: .cancel) {}
+        }
+        .sheet(isPresented: $showsHttpTTSManager, onDismiss: {
+            Task { await loadSpeechEnginesIfNeeded(force: true) }
+        }) {
+            NavigationStack {
+                HttpTTSManagementView()
+            }
+        }
+    }
+
+    private var speechTimerButtonTitle: String {
+        if speechTimerRemaining > 0 {
+            return "定时中：剩余 \(speechTimerRemaining) 分钟"
+        }
+        if speechChaptersRemaining > 0 {
+            return "定时中：读完本章停止"
+        }
+        return "点击开启定时"
+    }
+
+    private func applySpeechMinutesTimer(_ minutes: Int) {
+        ttsChapterTimer = 0
+        speechChaptersRemaining = 0
+        ttsTimer = minutes
+        startSpeechTimer()
+    }
+
+    private func speechEngineChip(title: String, tag: String) -> some View {
+        let isSelected = activeTTSEngineTag == tag
+        return Button {
+            selectSpeechEngineAndRestart(tag: tag)
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? .white : .primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    isSelected ? speechAccentBlue : speechPanelSecondaryBackground,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+        }
+    }
+
+    private func speechHttpEngineChip(engine: HttpTTS) -> some View {
+        let tag = "http:\(engine.id)"
+        let isSelected = activeTTSEngineTag == tag
+        return Button {
+            selectSpeechEngineAndRestart(tag: tag)
+        } label: {
+            Text(engine.name)
+                .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? .white : .primary)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    isSelected ? speechAccentBlue : speechPanelSecondaryBackground,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+        }
+        .contextMenu {
+            Button("编辑 / 管理语音") {
+                showsHttpTTSManager = true
+            }
+            Button("删除", role: .destructive) {
+                Task {
+                    try? await HttpTTSLibraryModel.delete(id: engine.id)
+                    await loadSpeechEnginesIfNeeded(force: true)
+                }
+            }
+        }
+    }
+
+    private func selectSpeechEngineAndRestart(tag: String) {
+        appTTSEngine = tag
+        if speech.isSpeaking || speech.isPaused {
+            stopSpeechIfNeeded()
+            toggleSpeech()
         }
     }
 }

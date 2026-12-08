@@ -156,6 +156,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
     private var segmentIndexOffset = 0
     private var followsSystemRate = true
     private var speechRate = 5
+    private var speechPitch: Float = 1.0
     private var readByPage = false
     private var streamsHTTPAudio = true
     private var voiceIdentifier = ""
@@ -295,6 +296,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
     func configure(
         followsSystemRate: Bool,
         speechRate: Int,
+        speechPitch: Float = 1.0,
         readByPage: Bool,
         streamsHTTPAudio: Bool = true,
         voiceIdentifier: String = "",
@@ -308,6 +310,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
     ) {
         self.followsSystemRate = followsSystemRate
         self.speechRate = min(max(speechRate, 0), 45)
+        self.speechPitch = min(max(speechPitch, 0.5), 2.0)
         self.readByPage = readByPage
         self.streamsHTTPAudio = streamsHTTPAudio
         self.voiceIdentifier = voiceIdentifier
@@ -570,7 +573,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
             max(AVSpeechUtteranceDefaultSpeechRate * multiplier, AVSpeechUtteranceMinimumSpeechRate),
             AVSpeechUtteranceMaximumSpeechRate
         )
-        utterance.pitchMultiplier = 1
+        utterance.pitchMultiplier = speechPitch
         if synthesizer == nil {
             synthesizer = AVSpeechSynthesizer()
             synthesizer?.delegate = self
