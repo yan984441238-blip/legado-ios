@@ -75,6 +75,23 @@ final class HttpTTSLibraryModel: ObservableObject {
         return try encoder.encode(engines)
     }
 
+    static func save(_ value: HttpTTS) async throws {
+        guard !value.isRetiredNextEngine else {
+            throw NSError(domain: "HttpTTS", code: 1, userInfo: [NSLocalizedDescriptionKey: "Next 引擎已停用。"])
+        }
+        var updated = value
+        updated.lastUpdateTime = Int64(Date().timeIntervalSince1970 * 1_000)
+        var values = try await loadStoredEngines().filter { $0.id != updated.id }
+        values.append(updated)
+        values.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        try await SQLiteConfigurationRepository(database: try LegadoDatabase.shared()).saveHttpTTS(values)
+    }
+
+    static func delete(id: Int64) async throws {
+        let values = try await loadStoredEngines().filter { $0.id != id }
+        try await SQLiteConfigurationRepository(database: try LegadoDatabase.shared()).saveHttpTTS(values)
+    }
+
     private func persist(_ values: [HttpTTS]) async {
         do {
             let values = sorted(values)
@@ -91,6 +108,8 @@ final class HttpTTSLibraryModel: ObservableObject {
 }
 
 struct HttpTTSManagementView: View {
+    var showsDoneButton = false
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var model = HttpTTSLibraryModel()
     @StateObject private var edgePreview = ReaderSpeechController()
     @AppStorage("appTtsEngine") private var appTTSEngine = ""
@@ -152,6 +171,11 @@ struct HttpTTSManagementView: View {
         .onChange(of: edgeSpeechVoice) { _ in edgePreview.stop() }
         .onDisappear { edgePreview.stop() }
         .toolbar {
+            if showsDoneButton {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("新建", systemImage: "plus") { editing = HttpTTS() }
                 Menu("更多", systemImage: "ellipsis.circle") {
@@ -275,7 +299,7 @@ struct OfflineSpeechModelControls: View {
     }
 }
 
-private struct HttpTTSEditorView: View {
+struct HttpTTSEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var engine: HttpTTS
     let onSave: (HttpTTS) -> Void
