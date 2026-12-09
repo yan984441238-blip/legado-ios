@@ -3931,7 +3931,7 @@ struct ReaderView: View {
                                     Text("更多")
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(.secondary)
-                                        .frame(width: 72, minHeight: 38)
+                                        .frame(width: 72, height: 38)
                                         .background(
                                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                                 .strokeBorder(speechPanelBorderColor, lineWidth: 0.8)
@@ -3998,7 +3998,12 @@ struct ReaderView: View {
             Task { await loadHTTPEngines() }
         }) {
             ReadingNavigationStack {
-                HttpTTSManagementView(showsDoneButton: true)
+                HttpTTSManagementView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { showsHttpTTSManager = false }
+                        }
+                    }
             }
         }
         .sheet(item: $editingHttpTTSEngine, onDismiss: {
