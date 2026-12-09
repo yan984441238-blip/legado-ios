@@ -108,8 +108,6 @@ final class HttpTTSLibraryModel: ObservableObject {
 }
 
 struct HttpTTSManagementView: View {
-    var showsDoneButton = false
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var model = HttpTTSLibraryModel()
     @StateObject private var edgePreview = ReaderSpeechController()
     @AppStorage("appTtsEngine") private var appTTSEngine = ""
@@ -171,11 +169,6 @@ struct HttpTTSManagementView: View {
         .onChange(of: edgeSpeechVoice) { _ in edgePreview.stop() }
         .onDisappear { edgePreview.stop() }
         .toolbar {
-            if showsDoneButton {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("新建", systemImage: "plus") { editing = HttpTTS() }
                 Menu("更多", systemImage: "ellipsis.circle") {
